@@ -1017,48 +1017,134 @@ if len(jwtSecret) < 32 {
     phase: 'Distributed & Async',
     stageId: 'cart',
     secondaryStages: ['checkout', 'outcome'],
-    defaultBranch: 'week-11/lecture-01-starter-demo',
-    branchHint: 'Real starter branch from Week 11 Lecture 1 PDF',
-    summary: 'Break the synchronous trap (1.2s → 220ms response) by handing slow email, analytics, and fulfillment work to RabbitMQ exchanges, durable queues, competing workers, and DLQs.',
+    defaultBranch: 'week-11/lecture-01-starter',
+    branchHint: 'From your prep-rabbitmq-homework notes (also starter-demo)',
+    summary: 'When a customer pays, they should not have to wait for the email to send. Checkout writes "paid" + a note in the same DB transaction (Outbox), answers right away, and RabbitMQ hands copies to independent workers (email + analytics) so nothing is lost or sent twice.',
     keyPoints: [
-      'Choose Direct, Fanout, or Topic exchanges; inspect queues live in RabbitMQ UI (:15672).',
-      'At-least-once delivery + idempotent consumers (processed_messages ON CONFLICT DO NOTHING).',
-      'Route poison messages safely via Nack(false, false) to a Dead-Letter Queue (DLQ).',
-      'Use Transactional Outbox so DB commit and event publication never drift apart.',
+      'Think of a shop + post office: the cashier drops a note at the post office and serves the next shopper.',
+      'Save PAID + outbox note together (store/outbox.go); empty sent_at means "not posted yet".',
+      'Write down each note’s ID in processed_messages BEFORE sending email so duplicates get skipped.',
+      'Bad/unreadable notes go to the problem tray (order_notifications.dlq); dlq-replay moves them back safely.',
+      'Each order gets copied into TWO queues (order_notifications + order_analytics), so analytics being down never blocks emails.',
     ],
-    whereItLives: 'checkout-api/queue/rabbitmq.go · worker/consumer.go',
-    dependencies: ['RabbitMQ', 'DLQ / DLX', 'Transactional Outbox'],
+    whereItLives: 'cmd/notification-worker/main.go:154 · store/outbox.go:35,55 · messaging/rabbitmq.go:139,229,358,377',
+    dependencies: ['RabbitMQ (:15672)', 'Outbox Table', 'processed_messages', 'DLQ & dlq-replay'],
     simulation: 'queue',
     bubbleAnim: 'queue',
     bubbleTitle: 'RabbitMQ Queue',
-    bubbleCaption: 'Exchange → Queue → Workers (Ack / DLQ)',
+    bubbleCaption: 'Outbox → Exchange → 2 Queues (Email + Analytics) → Ack / DLQ',
     snippets: [
       {
         label: 'Outbox SQL',
         language: 'sql',
-        filePath: 'checkout-api/store/outbox.sql',
+        filePath: 'store/outbox.go (lines 35–55)',
         code: `BEGIN;
+  -- Save order AND the "to be posted" note together
   INSERT INTO orders (id, user_id, status) VALUES ($1, $2, 'PAID');
-  INSERT INTO outbox_events (id, topic, payload, status)
-    VALUES ($3, 'order.paid', $4, 'pending');
-COMMIT;`,
+  INSERT INTO outbox (message_id, event_type, payload, sent_at)
+    VALUES ('order.paid:1', 'order.paid', $3, NULL);
+COMMIT;
+-- NULL sent_at means "waiting to be posted to RabbitMQ"`,
+      },
+      {
+        label: 'No Double Emails',
+        language: 'sql',
+        filePath: 'cmd/notification-worker/main.go (line 154)',
+        code: `-- Write the note's ID down FIRST; if already seen, stop!
+INSERT INTO processed_messages (event_type, message_id)
+VALUES ($1, $2)
+ON CONFLICT (message_id) DO NOTHING;
+-- 0 rows affected => "duplicate message, skipped"`,
       },
       {
         label: 'Worker Ack / DLQ',
         language: 'go',
-        filePath: 'worker/consumer.go',
+        filePath: 'messaging/rabbitmq.go (lines 139, 358, 377)',
         code: `if err := processMessage(ctx, msg.Body); err != nil {
     if isTransient(err) {
-        _ = msg.Nack(false, true)  // requeue for retry
+        _ = msg.Nack(false, true)  // put back to retry
     } else {
-        _ = msg.Nack(false, false) // send to DLQ
+        _ = msg.Nack(false, false) // send to order_notifications.dlq
     }
     return
 }
-_ = msg.Ack(false)`,
+_ = msg.Ack(false) // "done!" remove from mailbox`,
       },
     ],
-    metricsNote: 'Sync 1.2s → Async 220ms response · demo 3s → 1s.',
+    metricsNote: 'Sync 1.2s → Async 220ms · 4 homework exercises + Mentor Q&A included.',
+    deepGuide: {
+      oneMinuteStory:
+        '"When a customer pays, they shouldn’t have to wait for the email. Checkout saves a note, and a helper sends the email later. My homework makes sure the note isn’t lost or acted on twice."',
+      analogyNote:
+        'Think of a shop with a post office. The cashier does not walk to your house with your receipt. They write a note, drop it at the post office, and serve the next person. Even if the post office closes briefly, the note waits safely in the shop’s own "to be posted" tray (the outbox table).',
+      glossary: [
+        { term: 'Message', meaning: 'The note: "order 5 is paid".' },
+        { term: 'RabbitMQ', meaning: 'The post office that holds notes until someone takes them.' },
+        { term: 'Exchange', meaning: 'The sorting desk that decides which mailboxes get a copy.' },
+        { term: 'Queue', meaning: 'A mailbox (e.g. order_notifications, order_analytics).' },
+        { term: 'Worker', meaning: 'A helper that takes notes from a mailbox and does the job.' },
+        { term: 'Ack / Nack', meaning: 'The helper saying "done" (Ack) or "I couldn’t do it" (Nack).' },
+        { term: 'Outbox', meaning: 'A "to be posted" tray inside our own PostgreSQL database.' },
+        { term: 'Idempotent', meaning: 'Doing it twice has the exact same result as doing it once.' },
+        { term: 'DLQ', meaning: 'Dead letter queue — the problem tray for unreadable/failed notes.' },
+      ],
+      sequenceSteps: [
+        { step: 'Steps 1–3', plain: 'Customer buys. Checkout saves "PAID" and the outbox note together in one DB transaction, then replies "done!" (HTTP 201) right away.' },
+        { step: 'Steps 4–7', plain: 'A background poller checks every second for unsent notes (sent_at IS NULL), sends them to RabbitMQ, waits for RabbitMQ’s "got it" confirmation (publisher confirm), then fills in sent_at.' },
+        { step: 'Step 8', plain: 'RabbitMQ’s exchange (sorting desk) puts copy 1 in the email mailbox (order_notifications) and copy 2 in the analytics mailbox (order_analytics).' },
+        { step: 'Steps 9–11', plain: 'The email helper writes the note’s message_id into processed_messages FIRST. If it’s already there, stop (no second email). Otherwise, send the email.' },
+        { step: 'Step 12', plain: 'Each helper replies "done" (Ack), and the note is removed from its mailbox. Analytics runs independently at its own speed.' },
+      ],
+      failures: [
+        { scenario: 'RabbitMQ is down', whatHappens: 'Order still succeeds (HTTP 201)! The note waits in the outbox (sent_at is empty) and is posted once RabbitMQ comes back up.' },
+        { scenario: 'Same note arrives twice', whatHappens: 'The email worker checks processed_messages, sees order.paid:999 is already listed, logs "duplicate message, skipped", and sends no second email.' },
+        { scenario: 'Email fails to send', whatHappens: 'The worker removes the ID from the list and puts the note back (Nack with requeue) to retry.' },
+        { scenario: 'Note is unreadable (poison)', whatHappens: 'It moves straight to the problem tray (order_notifications.dlq) instead of blocking good orders.' },
+      ],
+      exercises: [
+        {
+          id: 'EX 1',
+          title: 'No Double Emails',
+          goal: 'In RabbitMQ UI (http://localhost:15672, guest/guest), publish message_id = order.paid:999 twice to order_notifications.',
+          codeRef: 'cmd/notification-worker/main.go:154',
+          command: 'docker compose logs worker\ndocker compose exec postgres psql -U postgres -c "SELECT * FROM processed_messages"',
+          takeaway: 'First note sends the email; second says "duplicate message, skipped". processed_messages has only ONE row for 999.',
+        },
+        {
+          id: 'EX 2',
+          title: 'RabbitMQ Is Down (Outbox)',
+          goal: 'Stop RabbitMQ, create an order, inspect the outbox table, then start RabbitMQ again and wait ~45 seconds.',
+          codeRef: 'store/outbox.go:35,55 · rabbitmq.go:139,358,377',
+          command: 'docker compose stop rabbitmq\ndocker compose run --rm demo order\ndocker compose exec postgres psql -U postgres -c "SELECT id, message_id, sent_at FROM outbox"',
+          takeaway: 'Checkout still returns HTTP 201 with sent_at empty. After RabbitMQ restarts, publisher confirms verify delivery ("got it") before marking sent_at filled!',
+        },
+        {
+          id: 'EX 3',
+          title: 'Retry Failed Messages (DLQ)',
+          goal: 'Put 1 valid note (order.paid:1001) + 2 broken poison notes in order_notifications.dlq, then run dlq-replay.',
+          codeRef: 'cmd/dlq-replay',
+          command: 'docker compose run --rm demo poison\ndocker compose run --rm test go run ./cmd/dlq-replay --limit 10',
+          takeaway: 'All 3 move back once: 1001 gets emailed, and the 2 broken notes return to the DLQ without looping forever.',
+        },
+        {
+          id: 'EX 4',
+          title: 'A Second Listener (Fan-Out)',
+          goal: 'Stop the analytics worker, place 3 orders, check queue counts, then restart analytics.',
+          codeRef: 'messaging/rabbitmq.go:229',
+          command: 'docker compose stop analytics\ndocker compose run --rm demo orders 3\ndocker compose run --rm demo queues',
+          takeaway: 'order_analytics holds 3 waiting notes while order_notifications stays at 0 (emails kept going!). Restarting analytics drains all 3 with nothing lost.',
+        },
+      ],
+      mentorQA: [
+        { question: 'What if two workers get the same note at the exact same moment?', answer: 'processed_messages has a UNIQUE/PRIMARY KEY on message_id, so PostgreSQL only lets one worker insert it. Only that winner sends the email.' },
+        { question: 'What if the worker crashes AFTER writing the ID, before sending the email?', answer: 'With just a single list of IDs, the email is lost because the retry sees the ID already exists.' },
+        { question: 'Why not send the email FIRST, then write the ID?', answer: 'A crash between sending and writing means the customer gets TWO emails when the message is retried.' },
+        { question: 'How would a status column help?', answer: 'Saving "processing" vs "done" shows which notes got stuck mid-flight so they can be safely retried.' },
+        { question: 'Can a note still be sent twice by the outbox?', answer: 'Yes! If the app crashes right after RabbitMQ receives the note but before sent_at is saved. Email skips the repeat via processed_messages; analytics would count it twice unless it also tracks IDs.' },
+        { question: 'What is still weak in this starter setup?', answer: 'A failing email is retried immediately with no pause (no exponential backoff/jitter yet).' },
+        { question: 'Did we test a crash right during RabbitMQ confirmation?', answer: 'No — we tested normal orders and a RabbitMQ outage, not killing the process mid-confirm.' },
+      ],
+    },
   },
   {
     id: 24,
@@ -1069,14 +1155,14 @@ _ = msg.Ack(false)`,
     secondaryStages: ['checkout', 'outcome'],
     defaultBranch: 'week-11/lecture-02-starter',
     branchHint: 'Real starter branch from Week 11 Lecture 2 PDF',
-    summary: 'Coordinate loosely coupled services across networks without distributed ACID. Follow the mantra "queues inside, webhooks across" and enforce the 4 webhook rules.',
+    summary: 'Your checkout API and the payment provider (PSP) are two separate apps with two separate databases — they cannot share one SQL transaction. Instead, use "queues inside, webhooks across": the PSP rings your doorbell (POST /webhooks/payments) with a signed note when money moves.',
     keyPoints: [
-      '4 Webhook Rules: expect duplicates, expect any order, store then reply 200 fast, verify HMAC-SHA256.',
-      'Reject stale replays using timestamp validation (5-minute replay window in Verifier.Verify).',
-      'Inspect live deliveries and trigger duplicate/out-of-order replays via /webhook-dashboard.',
-      'Partial failure is normal — request or reply can be lost independently.',
+      'Why webhooks beat polling: don’t keep calling "is it paid yet?" every second — let the PSP ring your doorbell once.',
+      '"Queues inside, webhooks across": RabbitMQ connects YOUR own services; webhooks talk to OUTSIDE companies.',
+      '4 Golden Webhook Rules: (1) Expect duplicates, (2) Expect any order, (3) Store first then reply 200 fast, (4) Trust nobody (verify HMAC-SHA256 + timestamp).',
+      'Partial failure is normal: either your request OR the reply can get lost independently — so always make handlers idempotent.',
     ],
-    whereItLives: 'checkout-api/handlers/webhooks.go · webhook-dashboard/',
+    whereItLives: 'checkout-api/handlers/webhooks.go · webhooks/verifier.go · webhook-dashboard/',
     dependencies: ['webhook-dashboard', 'HMAC-SHA256', 'POST /webhooks/payments'],
     simulation: 'webhook',
     bubbleAnim: 'webhook',
@@ -1089,13 +1175,14 @@ _ = msg.Ack(false)`,
         filePath: 'checkout-api/handlers/webhooks.go',
         code: `func (h *Handler) HandlePaymentWebhook(w http.ResponseWriter, r *http.Request) {
     raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+    // Rule 4: Trust nobody — check signature + 5-min timestamp first
     if err := h.verifier.Verify(r.Header, raw, time.Now()); err != nil {
         writeError(w, 401, "INVALID_SIGNATURE", "webhook signature rejected")
         return
     }
     var evt PaymentEvent
     _ = json.Unmarshal(raw, &evt)
-    // Idempotent transition + reply 200 fast
+    // Rules 1, 2 & 3: Save idempotently, reply 200 FAST (no slow email here!)
     if err := h.store.PayOrder(r.Context(), evt.EventID, evt.OrderID); err != nil {
         writeError(w, 500, "STORE_ERROR", "retry later")
         return
@@ -1107,9 +1194,11 @@ _ = msg.Ack(false)`,
         label: 'HMAC Verifier',
         language: 'go',
         filePath: 'checkout-api/webhooks/verifier.go',
-        code: `if math.Abs(now.Sub(ts).Seconds()) > 300 {
+        code: `// Stop old stolen webhooks (replay attacks)
+if math.Abs(now.Sub(ts).Seconds()) > 300 {
     return ErrTimestampExpired // 5-minute replay window
 }
+// Recompute the tamper-proof seal using our shared secret
 mac := hmac.New(sha256.New, v.secret)
 mac.Write([]byte(tsStr + "."))
 mac.Write(rawBody)
@@ -1118,6 +1207,74 @@ if !hmac.Equal(mac.Sum(nil), sigBytes) {
 }`,
       },
     ],
+    metricsNote: '5-minute replay window · Queues inside, webhooks across · 4 Golden Rules.',
+    deepGuide: {
+      oneMinuteStory:
+        '"Instead of calling the bank every second asking \'did they pay yet?\', we give the bank our URL. When money moves, the bank rings our doorbell with a signed receipt. Because the internet can be messy, we check the seal, ignore repeats, save it fast, and send emails later."',
+      analogyNote:
+        'Polling is like refreshing your food delivery app 50 times a minute. A webhook is the delivery driver ringing your doorbell once they arrive. And why HMAC-SHA256? Anyone can pretend to press your doorbell — the HMAC signature is a wax seal only the real payment provider can stamp using the shared secret.',
+      glossary: [
+        { term: 'Distributed System', meaning: 'Separate services (your shop + the bank) talking over the network, each with its own database.' },
+        { term: 'Partial Failure', meaning: 'When one side succeeded (money charged) but the reply got lost on the internet.' },
+        { term: 'Polling', meaning: 'Repeatedly asking "done yet?" — wastes traffic and is slower.' },
+        { term: 'Webhook', meaning: 'A "reverse API call": the other server POSTs an update to YOUR URL when something happens.' },
+        { term: 'HMAC-SHA256', meaning: 'A tamper-proof stamp computed from timestamp + body + secret key so fakes get rejected.' },
+        { term: 'Replay Window', meaning: 'Rejecting signed webhooks older than 5 minutes so hackers can’t re-send stolen old messages.' },
+        { term: 'RPC vs Queue vs Webhook', meaning: 'RPC = ask and wait now. Queue = inside our team’s house. Webhook = across two different companies.' },
+        { term: 'Out-of-Order', meaning: 'When a "refund" note arrives before the "paid" note because networks don’t guarantee order.' },
+      ],
+      sequenceSteps: [
+        { step: 'Step 1', plain: 'Player finishes paying on the Payment Provider (PSP). Your checkout server doesn’t stay waiting on an open line.' },
+        { step: 'Step 2', plain: 'The PSP stamps a receipt with HMAC-SHA256 (using timestamp + exact raw body + secret) and POSTs it to /webhooks/payments.' },
+        { step: 'Step 3', plain: 'Your Verifier checks: (a) is the timestamp within 5 minutes? (b) does the HMAC seal match byte-for-byte? If not → 401 Rejected!' },
+        { step: 'Step 4', plain: 'Your server saves the event ID & marks the order PAID idempotently (store.PayOrder). If that event ID was already saved → ignore it cleanly.' },
+        { step: 'Step 5', plain: 'Reply 200 OK IMMEDIATELY (within seconds!). Do NOT send emails or run slow reports here — drop a note into your internal RabbitMQ outbox instead!' },
+      ],
+      failures: [
+        { scenario: 'Duplicate webhook arrives', whatHappens: 'PSP didn’t hear your first 200 OK, so it sent the same event again. You see the event ID already saved, skip charging/updating twice, and reply 200 OK.' },
+        { scenario: 'Out-of-order (refund before paid)', whatHappens: 'Don’t crash or overwrite carelessly! Buffer the event or track valid state transitions so the later "paid" event doesn’t revive a refunded order.' },
+        { scenario: 'Fake / spoofed webhook', whatHappens: 'An attacker sends POST {"status":"paid"} without the secret. HMAC-SHA256 fails → return 401 INVALID_SIGNATURE.' },
+        { scenario: 'Old replayed webhook (>5 min)', whatHappens: 'Timestamp check catches it immediately → return 401 ErrTimestampExpired even if the signature used to be valid.' },
+        { scenario: 'Your webhook endpoint is slow', whatHappens: 'PSP times out, thinks it failed, and retries — causing a storm of duplicates! Always save fast, reply 200, and hand slow work to RabbitMQ.' },
+      ],
+      exercises: [
+        {
+          id: 'LAB 1',
+          title: 'Send a Real Signed Webhook',
+          goal: 'Use the simulator above (or /webhook-dashboard) with Valid HMAC + Timestamp checked and click "Send payment.paid".',
+          codeRef: 'handlers/webhooks.go:HandlePaymentWebhook',
+          takeaway: 'Order transitions ORDER_CREATED → PAID and replies 200 OK fast.',
+        },
+        {
+          id: 'LAB 2',
+          title: 'Replay a Duplicate',
+          goal: 'Click "Replay Duplicate" in the simulator above to send the exact same event_id a second time.',
+          codeRef: 'store.PayOrder (idempotent)',
+          takeaway: 'The server recognizes the seen event ID, does NOT apply it twice, and still replies 200 OK so the PSP stops retrying.',
+        },
+        {
+          id: 'LAB 3',
+          title: 'Spoof & Replay Attack Tests',
+          goal: 'Uncheck "Valid HMAC-SHA256" and send; then re-check HMAC, uncheck "Timestamp within 5 min", and send again.',
+          codeRef: 'webhooks/verifier.go:Verify',
+          takeaway: 'Both attacks are stopped at the door with HTTP 401 before touching your database.',
+        },
+        {
+          id: 'LAB 4',
+          title: 'Out-of-Order Event',
+          goal: 'Click "Send Out-of-Order Refund" before a payment completes.',
+          takeaway: 'Networks can deliver event #2 before event #1 — always guard your order state machine.',
+        },
+      ],
+      mentorQA: [
+        { question: 'Why not just poll the payment provider every second?', answer: 'Polling wastes network requests for orders that haven’t changed and adds latency. Webhooks push the update the instant it happens.' },
+        { question: 'Why can’t we use one database transaction (ACID) for checkout + bank?', answer: 'They are separate systems owned by different companies with their own databases. There is no shared DB lock across the internet.' },
+        { question: 'Why reply 200 OK BEFORE sending the confirmation email?', answer: 'If the email server is slow, the PSP will time out and keep retrying the webhook. Save the event, reply 200 fast, then let RabbitMQ send the email.' },
+        { question: 'Wait — if we ignore duplicates, why return 200 instead of 400 or 409?', answer: 'Returning 4xx/5xx tells the sender "it failed, keep retrying!". Returning 200 tells them "we already have this safely, stop sending it."' },
+        { question: 'Why check the timestamp if we already check HMAC-SHA256?', answer: 'If someone records a real valid webhook today and replays it next week, its old HMAC is still mathematically valid — the 5-minute window stops them.' },
+        { question: 'When do I use a Queue vs a Webhook?', answer: 'Remember the mantra: "Queues inside, webhooks across." Use RabbitMQ between your own services, and webhooks when talking to external services.' },
+      ],
+    },
   },
   {
     id: 25,

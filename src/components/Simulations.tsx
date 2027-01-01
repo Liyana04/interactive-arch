@@ -252,82 +252,169 @@ function IdempotencySim({ onSound }: { onSound?: SimulationProps['onSound'] }) {
   );
 }
 
-/* 3. RabbitMQ Queue & DLQ Simulator */
+/* 3. RabbitMQ Queue, Outbox, Fan-out & DLQ Simulator (matches prep-rabbitmq-homework.pdf) */
 function QueueSim({ onSound }: { onSound?: SimulationProps['onSound'] }) {
-  const [queue, setQueue] = useState<string[]>(['order.101', 'order.102']);
-  const [done, setDone] = useState<string[]>([]);
+  const [rabbitUp, setRabbitUp] = useState(true);
+  const [analyticsUp, setAnalyticsUp] = useState(true);
+  const [outbox, setOutbox] = useState<string[]>([]);
+  const [emailQueue, setEmailQueue] = useState<string[]>(['order.paid:1']);
+  const [analyticsQueue, setAnalyticsQueue] = useState<string[]>(['order.paid:1']);
+  const [processedIds, setProcessedIds] = useState<string[]>([]);
   const [dlq, setDlq] = useState<string[]>([]);
-  const [mode, setMode] = useState<'async' | 'sync'>('async');
+  const [nextOrder, setNextOrder] = useState(2);
+  const [log, setLog] = useState<string[]>([
+    'Ready! Try stopping RabbitMQ (Ex 2), publishing 999 twice (Ex 1), or stopping Analytics (Ex 4).',
+  ]);
 
-  const publish = (poison = false) => {
-    const msg = poison ? `poison.${Math.floor(10 + Math.random() * 89)}` : `order.${Math.floor(103 + Math.random() * 800)}`;
-    setQueue((q) => [...q, msg]);
+  const addLog = (line: string) => setLog((prev) => [line, ...prev].slice(0, 6));
+
+  const placeOrder = (customId?: string, poison = false) => {
+    const id = customId ?? (poison ? `poison.${Math.floor(10 + Math.random() * 89)}` : `order.paid:${nextOrder}`);
+    if (!customId && !poison) setNextOrder((n) => n + 1);
+
+    if (!rabbitUp && !poison) {
+      setOutbox((prev) => [...prev, id]);
+      onSound?.('click');
+      addLog(`[HTTP 201] RabbitMQ DOWN → saved ${id} in outbox (sent_at = NULL).`);
+      return;
+    }
+
+    if (poison) {
+      setEmailQueue((prev) => [...prev, id]);
+      onSound?.('error');
+      addLog(`[PUBLISHED] Added unreadable note ${id} to order_notifications.`);
+      return;
+    }
+
+    setEmailQueue((prev) => [...prev, id]);
+    setAnalyticsQueue((prev) => [...prev, id]);
     onSound?.('click');
+    addLog(`[EXCHANGE] Copied ${id} → order_notifications + order_analytics.`);
   };
 
-  const drainOne = () => {
-    if (queue.length === 0) return;
-    const [head, ...rest] = queue;
-    setQueue(rest);
-    if (head.startsWith('poison')) {
-      setDlq((d) => [head, ...d].slice(0, 6));
-      onSound?.('error');
-    } else {
-      setDone((d) => [head, ...d].slice(0, 6));
+  const toggleRabbit = () => {
+    const next = !rabbitUp;
+    setRabbitUp(next);
+    if (next && outbox.length > 0) {
+      setEmailQueue((q) => [...q, ...outbox]);
+      setAnalyticsQueue((q) => [...q, ...outbox]);
+      addLog(`[OUTBOX FLUSHED] RabbitMQ back! Published ${outbox.length} note(s) & filled sent_at.`);
+      setOutbox([]);
       onSound?.('success');
+    } else {
+      addLog(next ? '[RABBITMQ UP] Ready for deliveries.' : '[RABBITMQ STOPPED] New orders wait in outbox.');
+      onSound?.('click');
     }
   };
 
+  const consumeEmail = () => {
+    if (emailQueue.length === 0) return;
+    const [head, ...rest] = emailQueue;
+    setEmailQueue(rest);
+
+    if (head.startsWith('poison')) {
+      setDlq((d) => [head, ...d].slice(0, 8));
+      onSound?.('error');
+      addLog(`[DLQ] Unreadable ${head} moved to order_notifications.dlq.`);
+      return;
+    }
+
+    if (processedIds.includes(head)) {
+      onSound?.('click');
+      addLog(`[SKIP] duplicate message_id=${head} already in processed_messages — no 2nd email!`);
+      return;
+    }
+
+    setProcessedIds((p) => [head, ...p]);
+    onSound?.('success');
+    addLog(`[EMAIL SENT] Wrote ${head} to processed_messages, sent email & Acked.`);
+  };
+
+  const consumeAnalytics = () => {
+    if (!analyticsUp) {
+      onSound?.('error');
+      addLog('[ANALYTICS OFF] Notes wait safely in order_analytics until restarted.');
+      return;
+    }
+    if (analyticsQueue.length === 0) return;
+    const [head, ...rest] = analyticsQueue;
+    setAnalyticsQueue(rest);
+    onSound?.('success');
+    addLog(`[ANALYTICS] Counted ${head} & Acked.`);
+  };
+
+  const replayDlq = () => {
+    if (dlq.length === 0) return;
+    const count = dlq.length;
+    setEmailQueue((q) => [...q, ...dlq]);
+    setDlq([]);
+    onSound?.('click');
+    addLog(`[dlq-replay --limit 10] Moved ${count} note(s) back to order_notifications.`);
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#f4efe6] border-2 border-[#1b2032] p-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMode('async')}
-            className={`px-2.5 py-1 text-xs font-mono font-semibold border-2 border-[#1b2032] cursor-pointer ${mode === 'async' ? 'bg-[#059669] text-[#fffdf8]' : 'bg-[#fffdf8]'}`}
-          >
-            Async (220ms)
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('sync')}
-            className={`px-2.5 py-1 text-xs font-mono font-semibold border-2 border-[#1b2032] cursor-pointer ${mode === 'sync' ? 'bg-[#dc2626] text-[#fffdf8]' : 'bg-[#fffdf8]'}`}
-          >
-            Sync Trap (1,200ms)
-          </button>
-        </div>
-        <span className="font-mono text-xs text-[#334155]">
-          {mode === 'async' ? 'API replies fast → worker drains queue' : 'API blocks waiting for email + fulfillment'}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 bg-[#f4efe6] border-2 border-[#1b2032] p-2.5">
+        <button
+          type="button"
+          onClick={toggleRabbit}
+          className={`px-2.5 py-1 text-[11px] font-mono font-semibold border-2 border-[#1b2032] cursor-pointer ${rabbitUp ? 'bg-[#059669] text-[#fffdf8]' : 'bg-[#dc2626] text-[#fffdf8]'}`}
+        >
+          RabbitMQ: {rabbitUp ? 'UP' : 'STOPPED'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const next = !analyticsUp;
+            setAnalyticsUp(next);
+            addLog(next ? '[ANALYTICS UP] Restarted — click Consume Analytics to catch up!' : '[ANALYTICS STOPPED] Emails still keep sending.');
+            onSound?.('click');
+          }}
+          className={`px-2.5 py-1 text-[11px] font-mono font-semibold border-2 border-[#1b2032] cursor-pointer ${analyticsUp ? 'bg-[#0284c7] text-[#fffdf8]' : 'bg-[#d97706] text-[#fffdf8]'}`}
+        >
+          Analytics: {analyticsUp ? 'UP' : 'STOPPED'}
+        </button>
+        <span className="font-mono text-[11px] text-[#334155]">
+          processed_messages: {processedIds.length}
         </span>
       </div>
 
-      <div className="grid sm:grid-cols-3 gap-3">
-        <div className="bg-[#fef3c7] border-2 border-[#1b2032] p-3">
-          <p className="font-pixel text-[11px] mb-2">QUEUE ({queue.length})</p>
-          <div className="flex flex-wrap gap-1.5 min-h-[44px]">
-            {queue.map((m) => (
-              <span key={m} className={`font-mono text-[11px] px-1.5 py-0.5 border border-[#1b2032] ${m.startsWith('poison') ? 'bg-[#fee2e2] text-[#991b1b]' : 'bg-[#fffdf8]'}`}>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="bg-[#e0e7ff] border-2 border-[#1b2032] p-2.5">
+          <p className="font-pixel text-[9px] mb-1.5">OUTBOX ({outbox.length})</p>
+          <div className="flex flex-wrap gap-1 min-h-[34px]">
+            {outbox.map((m, i) => (
+              <span key={`${m}-${i}`} className="font-mono text-[10px] px-1 border border-[#1b2032] bg-[#fffdf8]">
                 {m}
               </span>
             ))}
           </div>
         </div>
-        <div className="bg-[#d1fae5] border-2 border-[#1b2032] p-3">
-          <p className="font-pixel text-[11px] mb-2">ACKED ({done.length})</p>
-          <div className="flex flex-wrap gap-1.5 min-h-[44px]">
-            {done.map((m) => (
-              <span key={m} className="font-mono text-[11px] px-1.5 py-0.5 border border-[#1b2032] bg-[#fffdf8]">
+        <div className="bg-[#fef3c7] border-2 border-[#1b2032] p-2.5">
+          <p className="font-pixel text-[9px] mb-1.5">EMAIL Q ({emailQueue.length})</p>
+          <div className="flex flex-wrap gap-1 min-h-[34px]">
+            {emailQueue.map((m, i) => (
+              <span key={`${m}-${i}`} className={`font-mono text-[10px] px-1 border border-[#1b2032] ${m.startsWith('poison') ? 'bg-[#fee2e2] text-[#991b1b]' : 'bg-[#fffdf8]'}`}>
                 {m}
               </span>
             ))}
           </div>
         </div>
-        <div className="bg-[#fee2e2] border-2 border-[#1b2032] p-3">
-          <p className="font-pixel text-[11px] mb-2">DLQ ({dlq.length})</p>
-          <div className="flex flex-wrap gap-1.5 min-h-[44px]">
-            {dlq.map((m) => (
-              <span key={m} className="font-mono text-[11px] px-1.5 py-0.5 border border-[#1b2032] bg-[#fffdf8] text-[#991b1b]">
+        <div className="bg-[#e0f2fe] border-2 border-[#1b2032] p-2.5">
+          <p className="font-pixel text-[9px] mb-1.5">ANALYTICS Q ({analyticsQueue.length})</p>
+          <div className="flex flex-wrap gap-1 min-h-[34px]">
+            {analyticsQueue.map((m, i) => (
+              <span key={`${m}-${i}`} className="font-mono text-[10px] px-1 border border-[#1b2032] bg-[#fffdf8]">
+                {m}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="bg-[#fee2e2] border-2 border-[#1b2032] p-2.5">
+          <p className="font-pixel text-[9px] mb-1.5">DLQ ({dlq.length})</p>
+          <div className="flex flex-wrap gap-1 min-h-[34px]">
+            {dlq.map((m, i) => (
+              <span key={`${m}-${i}`} className="font-mono text-[10px] px-1 border border-[#1b2032] bg-[#fffdf8] text-[#991b1b]">
                 {m}
               </span>
             ))}
@@ -336,16 +423,45 @@ function QueueSim({ onSound }: { onSound?: SimulationProps['onSound'] }) {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => publish(false)} className="pixel-btn bg-[#4338ca] text-[#fffdf8] px-3 py-1.5 text-xs font-semibold cursor-pointer">
-          Publish Order Event
+        <button type="button" onClick={() => placeOrder()} className="pixel-btn bg-[#4338ca] text-[#fffdf8] px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer">
+          Place Order
         </button>
-        <button type="button" onClick={() => publish(true)} className="pixel-btn bg-[#dc2626] text-[#fffdf8] px-3 py-1.5 text-xs font-semibold cursor-pointer">
-          Publish Poison Msg
+        <button type="button" onClick={() => placeOrder('order.paid:999')} className="pixel-btn bg-[#d97706] text-[#fffdf8] px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer">
+          Publish 999 (Dup Test)
         </button>
-        <button type="button" onClick={drainOne} className="pixel-btn bg-[#059669] text-[#fffdf8] px-3 py-1.5 text-xs font-semibold flex items-center gap-1 cursor-pointer">
-          <Play className="w-3.5 h-3.5" />
-          Consume Next
+        <button type="button" onClick={() => placeOrder(undefined, true)} className="pixel-btn bg-[#dc2626] text-[#fffdf8] px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer">
+          Publish Poison
         </button>
+        <button type="button" onClick={consumeEmail} className="pixel-btn bg-[#059669] text-[#fffdf8] px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1 cursor-pointer">
+          <Play className="w-3 h-3" />
+          Email Worker
+        </button>
+        <button type="button" onClick={consumeAnalytics} className="pixel-btn bg-[#0284c7] text-[#fffdf8] px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer">
+          Analytics Worker
+        </button>
+        {dlq.length > 0 && (
+          <button type="button" onClick={replayDlq} className="pixel-btn bg-[#fffdf8] text-[#1b2032] px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1 cursor-pointer">
+            <RefreshCw className="w-3 h-3" />
+            dlq-replay
+          </button>
+        )}
+      </div>
+
+      <div className="bg-[#161b2e] border-2 border-[#1b2032] p-2.5 font-mono text-[11px] space-y-1 min-h-[82px]">
+        {log.map((line, i) => (
+          <p
+            key={`${i}-${line.slice(0, 12)}`}
+            className={
+              line.includes('DLQ') || line.includes('STOPPED') || line.includes('OFF')
+                ? 'text-[#f87171]'
+                : line.includes('SKIP') || line.includes('201')
+                  ? 'text-[#fcd34d]'
+                  : 'text-[#6ee7b7]'
+            }
+          >
+            {line}
+          </p>
+        ))}
       </div>
     </div>
   );

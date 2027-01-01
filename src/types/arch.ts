@@ -51,6 +51,45 @@ export interface CodeSnippet {
   code: string;
 }
 
+export interface GlossaryEntry {
+  term: string;
+  meaning: string;
+}
+
+export interface SequenceStep {
+  step: string;
+  plain: string;
+}
+
+export interface FailureRow {
+  scenario: string;
+  whatHappens: string;
+}
+
+export interface ExerciseWalkthrough {
+  id: string;
+  title: string;
+  goal: string;
+  codeRef?: string;
+  command?: string;
+  takeaway: string;
+}
+
+export interface MentorQA {
+  question: string;
+  answer: string;
+}
+
+export interface LectureDeepGuide {
+  oneMinuteStory: string;
+  analogyNote: string;
+  glossary: GlossaryEntry[];
+  sequenceSteps: SequenceStep[];
+  failures: FailureRow[];
+  exercises: ExerciseWalkthrough[];
+  mentorQA: MentorQA[];
+}
+
 export interface LectureItem {
   id: number;
   title: string;
@@ -70,6 +109,7 @@ export interface LectureItem {
   bubbleCaption: string;
   snippets: CodeSnippet[];
   metricsNote?: string;
+  deepGuide?: LectureDeepGuide;
 }
 
 export interface ArchitectureStage {

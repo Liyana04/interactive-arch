@@ -33,9 +33,11 @@ export function LectureModal({
   onSound,
 }: LectureModalProps) {
   const [snippetIdx, setSnippetIdx] = useState(0);
+  const [guideTab, setGuideTab] = useState<'story' | 'flow' | 'exercises' | 'qa'>('story');
 
   useEffect(() => {
     setSnippetIdx(0);
+    setGuideTab('story');
   }, [lecture?.id]);
 
   useEffect(() => {
@@ -140,6 +142,163 @@ export function LectureModal({
                 ))}
               </ul>
             </div>
+
+            {lecture.deepGuide && (
+              <div className="pt-4 border-t-2 border-[#1b2032] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-pixel text-xs text-[#d97706]">
+                    EXPLAINED SIMPLY · STUDY GUIDE
+                  </h3>
+                  <div className="flex flex-wrap gap-1">
+                    {([
+                      { id: 'story', label: 'Story & Terms' },
+                      { id: 'flow', label: 'Flow & Failures' },
+                      { id: 'exercises', label: 'Lab Exercises' },
+                      { id: 'qa', label: 'Mentor Q&A' },
+                    ] as const).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setGuideTab(tab.id)}
+                        className={`px-2 py-1 text-[11px] font-mono font-semibold border-2 border-[#1b2032] cursor-pointer ${
+                          guideTab === tab.id
+                            ? 'bg-[#1b2032] text-[#fffdf8]'
+                            : 'bg-[#f4efe6] text-[#1b2032] hover:bg-[#fef3c7]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {guideTab === 'story' && (
+                  <div className="space-y-3">
+                    <div className="bg-[#fef3c7] border-2 border-[#1b2032] p-3">
+                      <p className="font-pixel text-[10px] text-[#92400e] mb-1">IN ONE MINUTE</p>
+                      <p className="text-xs sm:text-sm font-semibold text-[#1b2032] leading-relaxed">
+                        {lecture.deepGuide.oneMinuteStory}
+                      </p>
+                      <p className="text-xs text-[#475569] mt-1.5 leading-relaxed">
+                        {lecture.deepGuide.analogyNote}
+                      </p>
+                    </div>
+
+                    <div className="overflow-x-auto border-2 border-[#1b2032]">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#1b2032] text-[#fffdf8] font-mono">
+                            <th className="px-3 py-1.5 border-r border-[#334155]">Word</th>
+                            <th className="px-3 py-1.5">Plain meaning</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lecture.deepGuide.glossary.map((g, i) => (
+                            <tr key={g.term} className={i % 2 === 0 ? 'bg-[#fffdf8]' : 'bg-[#f4efe6]'}>
+                              <td className="px-3 py-1.5 font-mono font-bold text-[#4338ca] border-t border-r border-[#cbd5e1] whitespace-nowrap">
+                                {g.term}
+                              </td>
+                              <td className="px-3 py-1.5 text-[#1b2032] border-t border-[#cbd5e1]">
+                                {g.meaning}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {guideTab === 'flow' && (
+                  <div className="space-y-3">
+                    <div className="overflow-x-auto border-2 border-[#1b2032]">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#1b2032] text-[#fffdf8] font-mono">
+                            <th className="px-3 py-1.5 border-r border-[#334155] whitespace-nowrap">Step</th>
+                            <th className="px-3 py-1.5">In plain words</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lecture.deepGuide.sequenceSteps.map((s, i) => (
+                            <tr key={s.step} className={i % 2 === 0 ? 'bg-[#fffdf8]' : 'bg-[#f4efe6]'}>
+                              <td className="px-3 py-1.5 font-mono font-bold text-[#059669] border-t border-r border-[#cbd5e1] whitespace-nowrap">
+                                {s.step}
+                              </td>
+                              <td className="px-3 py-1.5 text-[#1b2032] border-t border-[#cbd5e1]">
+                                {s.plain}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="overflow-x-auto border-2 border-[#1b2032]">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#991b1b] text-[#fffdf8] font-mono">
+                            <th className="px-3 py-1.5 border-r border-[#b91c1c]">When things go wrong</th>
+                            <th className="px-3 py-1.5">What happens</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lecture.deepGuide.failures.map((f, i) => (
+                            <tr key={f.scenario} className={i % 2 === 0 ? 'bg-[#fffdf8]' : 'bg-[#fef2f2]'}>
+                              <td className="px-3 py-1.5 font-semibold text-[#991b1b] border-t border-r border-[#fecaca]">
+                                {f.scenario}
+                              </td>
+                              <td className="px-3 py-1.5 text-[#1b2032] border-t border-[#fecaca]">
+                                {f.whatHappens}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {guideTab === 'exercises' && (
+                  <div className="space-y-2.5">
+                    {lecture.deepGuide.exercises.map((ex) => (
+                      <div key={ex.id} className="bg-[#f4efe6] border-2 border-[#1b2032] p-3 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-pixel text-[10px] text-[#4338ca]">
+                            {ex.id} · {ex.title.toUpperCase()}
+                          </span>
+                          {ex.codeRef && (
+                            <span className="font-mono text-[10px] text-[#475569]">
+                              {ex.codeRef}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#1b2032]">{ex.goal}</p>
+                        {ex.command && (
+                          <pre className="code-scroll bg-[#161b2e] text-[#6ee7b7] font-mono text-[10px] p-2 overflow-x-auto border border-[#1b2032]">
+                            {ex.command}
+                          </pre>
+                        )}
+                        <p className="text-xs font-semibold text-[#065f46]">
+                          Takeaway: {ex.takeaway}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {guideTab === 'qa' && (
+                  <div className="space-y-2">
+                    {lecture.deepGuide.mentorQA.map((item) => (
+                      <div key={item.question} className="bg-[#fffdf8] border-2 border-[#1b2032] p-3">
+                        <p className="text-xs font-bold text-[#4338ca]">Q: {item.question}</p>
+                        <p className="text-xs text-[#1b2032] mt-1 leading-relaxed">A: {item.answer}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right: Where in the code + GitLab branch + dependencies */}
