@@ -10,6 +10,43 @@ interface GitLabExportModalProps {
   onImportState: (next: Partial<UserState>) => void;
 }
 
+const GITHUB_PAGES_SNIPPET = `name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: \${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4`;
+
 const GITLAB_CI_SNIPPET = `image: node:22-alpine
 
 cache:
@@ -19,7 +56,7 @@ cache:
 pages:
   stage: deploy
   script:
-    - npm ci
+    - npm install --no-audit --no-fund
     - npm run build
     - rm -rf public
     - mkdir -p public
@@ -36,14 +73,18 @@ export function GitLabExportModal({
   userState,
   onImportState,
 }: GitLabExportModalProps) {
+  const [hostTab, setHostTab] = useState<'github' | 'gitlab'>('github');
   const [copied, setCopied] = useState(false);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
 
+  const activeSnippet = hostTab === 'github' ? GITHUB_PAGES_SNIPPET : GITLAB_CI_SNIPPET;
+  const activeFileName = hostTab === 'github' ? '.github/workflows/deploy.yml' : '.gitlab-ci.yml';
+
   const handleCopy = () => {
-    navigator.clipboard?.writeText(GITLAB_CI_SNIPPET).then(() => {
+    navigator.clipboard?.writeText(activeSnippet).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     });
@@ -71,7 +112,7 @@ export function GitLabExportModal({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="GitLab Pages & Branch Export"
+      aria-label="GitHub Pages, GitLab Pages & Branch Export"
     >
       <div
         className="pixel-box animate-modal-pop bg-[#fffdf8] w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6"
@@ -80,7 +121,7 @@ export function GitLabExportModal({
         <div className="flex items-start justify-between gap-4 pb-4 border-b-2 border-[#1b2032]">
           <div>
             <p className="font-pixel text-xs text-[#4338ca] mb-1">HOSTING & BACKUP</p>
-            <h2 className="text-xl font-bold text-[#1b2032]">GitLab Pages & Branch JSON</h2>
+            <h2 className="text-xl font-bold text-[#1b2032]">GitHub Pages & Branch JSON</h2>
           </div>
           <button
             type="button"
@@ -93,12 +134,46 @@ export function GitLabExportModal({
         </div>
 
         <div className="mt-5 space-y-5">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => { setHostTab('github'); setCopied(false); }}
+              className={`pixel-btn px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                hostTab === 'github' ? 'bg-[#1b2032] text-[#fffdf8]' : 'bg-[#f4efe6] text-[#1b2032]'
+              }`}
+            >
+              GitHub Pages
+            </button>
+            <button
+              type="button"
+              onClick={() => { setHostTab('gitlab'); setCopied(false); }}
+              className={`pixel-btn px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                hostTab === 'gitlab' ? 'bg-[#1b2032] text-[#fffdf8]' : 'bg-[#f4efe6] text-[#1b2032]'
+              }`}
+            >
+              GitLab Pages
+            </button>
+          </div>
+
           <div>
-            <p className="text-sm text-[#334155] mb-3">
-              This app is already a static React + Vite build with <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">base: './'</code> and a root <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">.gitlab-ci.yml</code> ready for GitLab Pages.
-            </p>
+            {hostTab === 'github' ? (
+              <div className="text-sm text-[#334155] mb-3 space-y-2">
+                <p>
+                  This repo is already configured with <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">base: './'</code>, <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">public/.nojekyll</code>, and <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">.github/workflows/deploy.yml</code>.
+                </p>
+                <ol className="list-decimal list-inside text-xs space-y-1 text-[#1b2032]">
+                  <li>Push this project to your GitHub repo on the <code className="font-mono bg-[#e8e0d2] px-1">main</code> branch.</li>
+                  <li>Open <strong>Settings → Pages → Build and deployment</strong> and set Source to <strong>GitHub Actions</strong>.</li>
+                  <li>Wait ~1 minute for the workflow to finish, then open <code className="font-mono bg-[#e8e0d2] px-1">https://liyana04.github.io/interactive-arch-xsolla-school/</code>.</li>
+                </ol>
+              </div>
+            ) : (
+              <p className="text-sm text-[#334155] mb-3">
+                This app is already a static React + Vite build with <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">base: './'</code> and a root <code className="font-mono text-xs bg-[#e8e0d2] px-1.5 py-0.5">.gitlab-ci.yml</code> ready for GitLab Pages.
+              </p>
+            )}
             <div className="flex items-center justify-between bg-[#161b2e] text-[#cbd5e1] px-3 py-2 border-2 border-[#1b2032] border-b-0">
-              <span className="font-mono text-xs">.gitlab-ci.yml</span>
+              <span className="font-mono text-xs">{activeFileName}</span>
               <button
                 type="button"
                 onClick={handleCopy}
@@ -109,7 +184,7 @@ export function GitLabExportModal({
               </button>
             </div>
             <pre className="code-scroll bg-[#161b2e] text-[#e2e8f0] font-mono text-xs p-4 overflow-x-auto border-2 border-[#1b2032] leading-relaxed">
-              {GITLAB_CI_SNIPPET}
+              {activeSnippet}
             </pre>
           </div>
 

@@ -86,7 +86,7 @@ export function TopBar({
             className="pixel-btn bg-[#4338ca] text-[#fffdf8] px-3 py-1.5 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
           >
             <FolderGit2 className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">GitLab Pages</span>
+            <span className="hidden sm:inline">GitHub Pages</span>
           </button>
         </div>
       </div>

@@ -120,7 +120,7 @@ export default function App() {
       <footer className="border-t-2 border-[#1b2032] bg-[#fffdf8] py-4 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#475569] font-mono">
           <span>PixelArch Lab · Project 1 (28 Xsolla School Lectures) + Project 2 (Capstone Slot)</span>
-          <span>Static React + Vite · Ready for GitLab Pages</span>
+          <span>Static React + Vite · Ready for GitHub Pages & GitLab Pages</span>
         </div>
       </footer>
 
