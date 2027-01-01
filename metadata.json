@@ -1,0 +1,6 @@
+{
+  "name": "PixelArch Lab",
+  "description": "Interactive pixel-game architecture simulator mapping all 28 Xsolla School lectures from local development and CI/CD through checkout, webhooks, queues, and Datadog observability.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
