@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -56,7 +56,7 @@ cache:
 pages:
   stage: deploy
   script:
-    - npm install --no-audit --no-fund
+    - npm install --legacy-peer-deps --no-audit --no-fund
     - npm run build
     - rm -rf public
     - mkdir -p public
